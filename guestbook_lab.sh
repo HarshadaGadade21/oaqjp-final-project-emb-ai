@@ -65,15 +65,24 @@ sleep 20
 kubectl get hpa guestbook 2>&1 | tee $OUT/hpa
 
 echo "===== Generating load (can take up to 8 minutes) ====="
-kubectl run load-generator --image=busybox:1.36.0 --restart=Never -- /bin/sh -c "while sleep 0.01; do wget -q -O- http://guestbook:3000 >/dev/null; done" >/dev/null
+kubectl port-forward deployment/guestbook 3000:3000 >/dev/null 2>&1 &
+PF=$!
+sleep 5
+echo "App check: $(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/)"
+PIDS=""
+for n in 1 2 3 4 5 6 7 8; do
+  ( while true; do curl -s -o /dev/null http://localhost:3000/ ; curl -s -o /dev/null http://localhost:3000/env ; done ) &
+  PIDS="$PIDS $!"
+done
 for i in $(seq 1 48); do
   R=$(kubectl get hpa guestbook -o jsonpath='{.status.currentReplicas}' 2>/dev/null)
-  echo "  check $i: replicas=$R"
-  if [ -n "$R" ] && [ "$R" -gt 1 ]; then sleep 30; break; fi
+  T=$(kubectl get hpa guestbook --no-headers 2>/dev/null | awk '{print $3,$4}')
+  echo "  check $i: replicas=$R targets=$T"
+  if [ -n "$R" ] && [ "$R" -gt 1 ]; then sleep 20; break; fi
   sleep 10
 done
-kubectl get hpa guestbook --watch=false 2>&1 | tee $OUT/hpa2
-kubectl delete pod load-generator --ignore-not-found >/dev/null 2>&1
+kubectl get hpa guestbook 2>&1 | tee $OUT/hpa2
+kill $PIDS $PF >/dev/null 2>&1
 
 echo "===== Updating to v2 ====="
 sed -i 's#<title>.*</title>#<title>Guestbook - v2</title>#; s#<h1>.*</h1>#<h1>Guestbook - v2</h1>#' public/index.html
